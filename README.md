@@ -7,6 +7,9 @@ A simple GUI tool for labeling video frames or image sequences for anomaly detec
 - **Open Image Folder**: Support for sequences of images in a folder.
 - **Labeling**: Mark individual frames as "Normal" or "Abnormal".
 - **Navigation**: Slider, Previous/Next buttons, and Play/Pause functionality.
+- **Playback Speed**: Adjustable playback speed (0.5x, 1.0x, 1.5x, 2.0x, 4.0x).
+- **Batch Selection**: Select a range of frames and mark them all at once.
+- **Timeline Visualization**: Visual timeline showing abnormal regions and current position.
 - **Save/Load**: Saves labels as a NumPy `.npy` file. Automatically loads existing labels if a `.npy` file with the same name exists.
 
 ## Installation
@@ -36,7 +39,7 @@ A simple GUI tool for labeling video frames or image sequences for anomaly detec
    - **Timeline**: The bar below the slider shows red regions for abnormal frames. You can click on the timeline to jump to that frame.
 
 4. **Saving**:
-   - Go to `File > Save Labels` to save the current labels to a `.npy` file.
+   - Click the **💾 Save Results (.npy)** button at the top right of the window.
    - The output is a binary NumPy array where `0` is Normal and `1` is Abnormal.
 
 ## Shortcuts

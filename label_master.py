@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, ttk
 import cv2
 import numpy as np
 from PIL import Image, ImageTk
@@ -9,17 +9,27 @@ class LabelMasterApp:
     def __init__(self, root):
         self.root = root
         self.root.title("LabelMaster - Anomaly Detection Labeling Tool")
-        self.root.geometry("1000x700")
+        self.root.geometry("1200x800")
+        
+        # Apply theme
+        self.style = ttk.Style()
+        self.style.theme_use('clam')
+        self.style.configure("TButton", padding=5, font=("Segoe UI", 10))
+        self.style.configure("TLabel", font=("Segoe UI", 10))
+        self.style.configure("TFrame", background="#f0f0f0")
+        self.root.configure(bg="#f0f0f0")
 
         # State variables
         self.video_path = None
         self.cap = None
+        self.fps = 30.0 # Default FPS
         self.image_files = []
         self.mode = None # 'video' or 'images'
         self.total_frames = 0
         self.current_frame_index = 0
         self.labels = None  # Will be a numpy array
         self.is_playing = False
+        self.playback_speed = 1.0
         self.photo = None # Keep reference to avoid garbage collection
         
         # Range selection state
@@ -35,78 +45,93 @@ class LabelMasterApp:
         file_menu = tk.Menu(menubar, tearoff=0)
         file_menu.add_command(label="Upload Video (MP4)", command=self.open_video)
         file_menu.add_command(label="Open Image Folder", command=self.open_image_folder)
-        file_menu.add_command(label="Save Labels (.npy)", command=self.save_labels)
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self.root.quit)
         menubar.add_cascade(label="File", menu=file_menu)
         self.root.config(menu=menubar)
 
+        # Top Action Bar
+        action_frame = ttk.Frame(self.root, padding="10 5 10 0")
+        action_frame.pack(fill=tk.X, side=tk.TOP)
+        
+        ttk.Label(action_frame, text="LabelMaster", font=("Segoe UI", 14, "bold")).pack(side=tk.LEFT)
+        
+        save_btn = tk.Button(action_frame, text="💾 Save Results (.npy)", bg="#4CAF50", fg="white", 
+                             font=("Segoe UI", 10, "bold"), command=self.save_labels, padx=10)
+        save_btn.pack(side=tk.RIGHT)
+
         # Main Content Area
-        self.main_frame = tk.Frame(self.root)
+        self.main_frame = ttk.Frame(self.root)
         self.main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
 
         # Video Display
-        self.canvas_frame = tk.Frame(self.main_frame, bg="black")
+        self.canvas_frame = tk.Frame(self.main_frame, bg="#2b2b2b", bd=2, relief=tk.SUNKEN)
         self.canvas_frame.pack(fill=tk.BOTH, expand=True)
         
-        self.canvas = tk.Canvas(self.canvas_frame, bg="black")
+        self.canvas = tk.Canvas(self.canvas_frame, bg="#2b2b2b", highlightthickness=0)
         self.canvas.pack(fill=tk.BOTH, expand=True)
 
         # Controls Area
-        self.controls_frame = tk.Frame(self.root)
-        self.controls_frame.pack(fill=tk.X, padx=10, pady=10)
-
-        # Slider
-        self.slider_var = tk.IntVar()
-        self.slider = tk.Scale(self.controls_frame, from_=0, to=0, orient=tk.HORIZONTAL, 
-                               variable=self.slider_var, command=self.on_slider_move)
-        self.slider.pack(fill=tk.X, pady=(5, 0))
+        self.controls_frame = ttk.Frame(self.root, padding="10 10 10 10")
+        self.controls_frame.pack(fill=tk.X, side=tk.BOTTOM)
 
         # Timeline Visualization
-        self.timeline_canvas = tk.Canvas(self.controls_frame, height=20, bg="#e0e0e0", highlightthickness=0)
+        self.timeline_canvas = tk.Canvas(self.controls_frame, height=30, bg="#e0e0e0", highlightthickness=1, highlightbackground="#cccccc")
         self.timeline_canvas.pack(fill=tk.X, pady=(0, 5))
         self.timeline_canvas.bind("<Button-1>", self.on_timeline_click)
 
-        # Range Selection Controls
-        self.range_frame = tk.LabelFrame(self.controls_frame, text="Batch Selection (Range)", padx=5, pady=5)
-        self.range_frame.pack(fill=tk.X, pady=5)
+        # Slider
+        self.slider_var = tk.IntVar()
+        self.slider = ttk.Scale(self.controls_frame, from_=0, to=0, orient=tk.HORIZONTAL, 
+                               variable=self.slider_var, command=self.on_slider_move)
+        self.slider.pack(fill=tk.X, pady=(0, 10))
+
+        # Control Panels Container
+        panels_frame = ttk.Frame(self.controls_frame)
+        panels_frame.pack(fill=tk.X)
+
+        # 1. Playback Controls (Left)
+        playback_frame = ttk.LabelFrame(panels_frame, text="Playback", padding=5)
+        playback_frame.pack(side=tk.LEFT, fill=tk.Y, padx=5)
+
+        ttk.Button(playback_frame, text="<<", width=4, command=self.prev_frame).pack(side=tk.LEFT, padx=2)
+        self.play_btn = ttk.Button(playback_frame, text="Play", width=6, command=self.toggle_play)
+        self.play_btn.pack(side=tk.LEFT, padx=2)
+        ttk.Button(playback_frame, text=">>", width=4, command=self.next_frame).pack(side=tk.LEFT, padx=2)
         
-        self.btn_set_start = tk.Button(self.range_frame, text="Set Start [", command=self.set_range_start)
-        self.btn_set_start.pack(side=tk.LEFT, padx=5)
+        ttk.Label(playback_frame, text="Speed:").pack(side=tk.LEFT, padx=(10, 2))
+        self.speed_combo = ttk.Combobox(playback_frame, values=["0.5x", "1.0x", "1.5x", "2.0x", "4.0x"], width=5, state="readonly")
+        self.speed_combo.set("1.0x")
+        self.speed_combo.pack(side=tk.LEFT, padx=2)
+        self.speed_combo.bind("<<ComboboxSelected>>", self.change_speed)
+
+        # 2. Batch Selection (Center)
+        batch_frame = ttk.LabelFrame(panels_frame, text="Batch Selection", padding=5)
+        batch_frame.pack(side=tk.LEFT, fill=tk.Y, padx=5, expand=True)
         
-        self.btn_set_end = tk.Button(self.range_frame, text="Set End ]", command=self.set_range_end)
-        self.btn_set_end.pack(side=tk.LEFT, padx=5)
+        ttk.Button(batch_frame, text="Set Start [", command=self.set_range_start).pack(side=tk.LEFT, padx=2)
+        ttk.Button(batch_frame, text="Set End ]", command=self.set_range_end).pack(side=tk.LEFT, padx=2)
         
         self.range_info_var = tk.StringVar(value="Range: None")
-        tk.Label(self.range_frame, textvariable=self.range_info_var, width=20).pack(side=tk.LEFT, padx=5)
+        ttk.Label(batch_frame, textvariable=self.range_info_var, width=15, anchor="center").pack(side=tk.LEFT, padx=5)
         
-        self.btn_mark_range_abnormal = tk.Button(self.range_frame, text="Mark Range Abnormal", bg="#ffcccc", command=lambda: self.mark_range(1))
-        self.btn_mark_range_abnormal.pack(side=tk.LEFT, padx=5)
-        
-        self.btn_mark_range_normal = tk.Button(self.range_frame, text="Mark Range Normal", bg="#ccffcc", command=lambda: self.mark_range(0))
-        self.btn_mark_range_normal.pack(side=tk.LEFT, padx=5)
+        ttk.Button(batch_frame, text="Mark Abnormal", command=lambda: self.mark_range(1)).pack(side=tk.LEFT, padx=2)
+        ttk.Button(batch_frame, text="Mark Normal", command=lambda: self.mark_range(0)).pack(side=tk.LEFT, padx=2)
 
-        # Buttons Frame
-        self.buttons_frame = tk.Frame(self.controls_frame)
-        self.buttons_frame.pack(fill=tk.X, pady=5)
+        # 3. Current Frame Label (Right)
+        label_frame = ttk.LabelFrame(panels_frame, text="Current Frame", padding=5)
+        label_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=5)
 
-        # Navigation Buttons
-        tk.Button(self.buttons_frame, text="<< Prev", command=self.prev_frame).pack(side=tk.LEFT, padx=5)
-        self.play_btn = tk.Button(self.buttons_frame, text="Play", command=self.toggle_play)
-        self.play_btn.pack(side=tk.LEFT, padx=5)
-        tk.Button(self.buttons_frame, text="Next >>", command=self.next_frame).pack(side=tk.LEFT, padx=5)
-
-        # Labeling Controls
         self.label_status_var = tk.StringVar(value="Normal")
-        self.label_btn = tk.Button(self.buttons_frame, text="Mark as Abnormal", bg="lightgray", command=self.toggle_label)
-        self.label_btn.pack(side=tk.RIGHT, padx=20)
+        self.status_label = tk.Label(label_frame, textvariable=self.label_status_var, font=("Segoe UI", 12, "bold"), fg="green", bg="#f0f0f0", width=10)
+        self.status_label.pack(side=tk.LEFT, padx=5)
         
-        self.status_label = tk.Label(self.buttons_frame, textvariable=self.label_status_var, font=("Arial", 12, "bold"), fg="green")
-        self.status_label.pack(side=tk.RIGHT, padx=5)
+        self.label_btn = tk.Button(label_frame, text="Toggle Label (Space)", bg="lightgray", command=self.toggle_label, font=("Segoe UI", 9))
+        self.label_btn.pack(side=tk.LEFT, padx=5)
 
         # Info Bar
         self.info_var = tk.StringVar(value="No video loaded.")
-        tk.Label(self.root, textvariable=self.info_var, bd=1, relief=tk.SUNKEN, anchor=tk.W).pack(side=tk.BOTTOM, fill=tk.X)
+        ttk.Label(self.root, textvariable=self.info_var, relief=tk.SUNKEN, anchor=tk.W).pack(side=tk.BOTTOM, fill=tk.X)
 
         # Key bindings
         self.root.bind("<Left>", lambda e: self.prev_frame())
@@ -127,6 +152,10 @@ class LabelMasterApp:
             return
 
         self.total_frames = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS)
+        if self.fps <= 0:
+            self.fps = 30.0 # Fallback
+            
         self._reset_state()
 
     def open_image_folder(self):
@@ -283,7 +312,14 @@ class LabelMasterApp:
         if self.mode == 'video':
             if self.cap is None:
                 return
-            self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.current_frame_index)
+            
+            # Optimization: Only seek if necessary
+            # cv2.CAP_PROP_POS_FRAMES is 0-indexed next frame to be captured
+            next_frame_idx = int(self.cap.get(cv2.CAP_PROP_POS_FRAMES))
+            
+            if next_frame_idx != self.current_frame_index:
+                self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.current_frame_index)
+            
             ret, frame = self.cap.read()
             if not ret:
                 return
@@ -372,13 +408,26 @@ class LabelMasterApp:
             self.play_btn.config(text="Pause")
             self.play_loop()
 
+    def change_speed(self, event):
+        speed_str = self.speed_combo.get()
+        try:
+            self.playback_speed = float(speed_str.replace('x', ''))
+        except ValueError:
+            self.playback_speed = 1.0
+
     def play_loop(self):
         if self.is_playing and self.current_frame_index < self.total_frames - 1:
             self.current_frame_index += 1
             self.slider_var.set(self.current_frame_index)
             self.update_frame()
-            # Play at approx 30 fps (33ms)
-            self.root.after(33, self.play_loop)
+            
+            # Calculate delay based on speed and actual FPS
+            base_delay = 1000.0 / self.fps
+            delay = int(base_delay / self.playback_speed)
+            # Ensure delay is at least 1ms
+            delay = max(1, delay)
+            
+            self.root.after(delay, self.play_loop)
         else:
             self.is_playing = False
             self.play_btn.config(text="Play")
